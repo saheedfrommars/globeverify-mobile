@@ -45,7 +45,11 @@ import {
   Headphones,
   Code2,
   FileText,
+  DownloadCloud,
+  RefreshCw,
 } from 'lucide-react-native';
+import { checkForAppUpdate, getCurrentAppVersion, AppUpdateInfo } from '../../services/appUpdateService';
+import { AppUpdateModal } from '../../components/ui/AppUpdateModal';
 import { useAuth } from '../../context/AuthContext';
 import { useAppSettings } from '../../context/WalletSettingsContext';
 import apiClient from '../../api/client';
@@ -198,6 +202,32 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({
   const [deleteReason, setDeleteReason] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [cancellingDelete, setCancellingDelete] = useState(false);
+
+  // ── In-App Update State & Handler ──────────────────────────────────────────
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [manualUpdateInfo, setManualUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [showManualUpdateModal, setShowManualUpdateModal] = useState(false);
+  const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
+
+  const handleCheckForUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateStatusMessage(null);
+    try {
+      const info = await checkForAppUpdate();
+      if (info.updateAvailable) {
+        setManualUpdateInfo(info);
+        setShowManualUpdateModal(true);
+      } else {
+        setUpdateStatusMessage(`GlobeVerify is up to date (v${info.currentVersion})`);
+        setTimeout(() => setUpdateStatusMessage(null), 4000);
+      }
+    } catch {
+      setUpdateStatusMessage('Could not check for updates. Check internet connection.');
+      setTimeout(() => setUpdateStatusMessage(null), 4000);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     if (user?.name) setName(user.name);
@@ -1620,8 +1650,91 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({
           )}
         </View>
 
+        {/* ── 4. APP VERSION & SYSTEM UPDATE CARD ── */}
+        <View
+          style={[
+            s.settingsCard,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View style={[s.cardHeader, { borderBottomColor: colors.border }]}>
+            <DownloadCloud size={19} color="#38BDF8" />
+            <Text style={[s.cardHeaderTitle, { color: colors.text }]}>
+              App Version & Updates
+            </Text>
+          </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
+            <View>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>GlobeVerify Mobile</Text>
+              <Text style={{ fontSize: 12.5, color: colors.textMuted, marginTop: 2 }}>
+                Version {getCurrentAppVersion()} (Production Build)
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={[
+                s.secondaryOutlineBtn,
+                {
+                  backgroundColor: colors.bg,
+                  borderColor: colors.border,
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  marginTop: 0,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                },
+              ]}
+              onPress={handleCheckForUpdates}
+              disabled={checkingUpdate}
+            >
+              {checkingUpdate ? (
+                <ActivityIndicator size="small" color="#38BDF8" />
+              ) : (
+                <>
+                  <RefreshCw size={14} color="#38BDF8" />
+                  <Text style={[s.secondaryOutlineBtnText, { color: colors.text, fontSize: 13 }]}>
+                    Check Update
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {updateStatusMessage && (
+            <View
+              style={{
+                backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                borderColor: 'rgba(16, 185, 129, 0.25)',
+                borderWidth: 1,
+                padding: 10,
+                borderRadius: 10,
+                marginTop: 6,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <CheckCircle2 size={16} color="#10B981" />
+              <Text style={{ fontSize: 12.5, color: '#10B981', fontWeight: '600', flex: 1 }}>
+                {updateStatusMessage}
+              </Text>
+            </View>
+          )}
+        </View>
+
         <View style={{ height: 100 }} />
       </ScrollView>
+
+      <AppUpdateModal
+        visible={showManualUpdateModal}
+        updateInfo={manualUpdateInfo}
+        onDismiss={() => setShowManualUpdateModal(false)}
+      />
 
       {/* ═══════════════════════════════════════════════════════════════════════
           BOTTOM SHEET MODALS FOR TELEGRAM, 2FA, ACTIVITIES & DELETE ACCOUNT

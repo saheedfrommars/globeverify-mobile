@@ -17,6 +17,8 @@ import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { WalletSettingsProvider } from './src/context/WalletSettingsContext';
 import { CallProvider } from './src/context/CallContext';
 import { CallModal } from './src/components/calling/CallModal';
+import { checkForAppUpdate, AppUpdateInfo } from './src/services/appUpdateService';
+import { AppUpdateModal } from './src/components/ui/AppUpdateModal';
 import { OnboardingScreen } from './src/screens/onboarding/OnboardingScreen';
 import { LoginScreen } from './src/screens/auth/LoginScreen';
 import { RegisterScreen } from './src/screens/auth/RegisterScreen';
@@ -80,6 +82,30 @@ function MainNavigator() {
   const [activeAppScreen, setActiveAppScreen] = useState<AuthenticatedScreen>('dashboard');
   const [otpParams, setOtpParams] = useState<OtpState>({ email: '', type: 'register' });
   const [resetEmail, setResetEmail] = useState('');
+
+  // ── In-App Update State ────────────────────────────────────────────────────
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    const runUpdateCheck = async () => {
+      try {
+        const info = await checkForAppUpdate();
+        if (isMounted && info.updateAvailable) {
+          setUpdateInfo(info);
+          setShowUpdateModal(true);
+        }
+      } catch (err) {
+        if (__DEV__) console.log('[App] Auto-update check error:', err);
+      }
+    };
+    const timer = setTimeout(runUpdateCheck, 1800);
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
+  }, []);
 
   // ── Deep links (App Links / Universal Links / globeverify://) ──────────────
   const isAuthedRef = useRef(false);
@@ -405,6 +431,11 @@ function MainNavigator() {
         <View style={{ flex: 1 }}>
           {content}
           <CallModal />
+          <AppUpdateModal
+            visible={showUpdateModal}
+            updateInfo={updateInfo}
+            onDismiss={() => setShowUpdateModal(false)}
+          />
         </View>
       </CallProvider>
     </WalletSettingsProvider>
