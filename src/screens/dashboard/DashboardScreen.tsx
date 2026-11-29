@@ -8,6 +8,7 @@ import {
   RefreshControl,
   Animated,
   Easing,
+  TextInput,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +24,9 @@ import {
   ChevronRight,
   ArrowUpRight,
   ArrowDownLeft,
+  ChevronLeft,
+  XCircle,
+  Clock,
 } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { useAppSettings } from '../../context/WalletSettingsContext';
@@ -145,6 +149,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     initialCache?.recentTransactions || []
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [featuredOffers, setFeaturedOffers] = useState<any[]>([]);
+  const [offerIndex, setOfferIndex] = useState(0);
+  const [offerCoupon, setOfferCoupon] = useState('');
+  const [buyingOffer, setBuyingOffer] = useState(false);
 
   const fadeAnim = useRef(new Animated.Value(initialCache ? 1 : 0)).current;
   const slideAnim = useRef(new Animated.Value(initialCache ? 0 : 8)).current;
@@ -223,10 +231,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }, 2200);
 
     try {
-      const [numbersRes, cheapRes, walletRes, pendingRes, transactionsRes] =
+      const [numbersRes, cheapRes, offerRes, offerOrdersRes, walletRes, pendingRes, transactionsRes] =
         await Promise.allSettled([
           apiClient.get('/numbers/my-numbers', { timeout: 5000 }),
           apiClient.get('/cheap/my-numbers', { timeout: 5000 }),
+          apiClient.get('/offers/featured', { timeout: 5000 }),
+          apiClient.get('/offers/my-orders', { timeout: 5000 }),
           apiClient.get(`/wallet/spending-summary?period=${period}`, { timeout: 5000 }),
           apiClient.get('/numbers/pending', { timeout: 5000 }),
           apiClient.get('/wallet/transactions?limit=5', { timeout: 5000 }),
@@ -235,6 +245,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const anySuccess = [
         numbersRes,
         cheapRes,
+        offerRes,
+        offerOrdersRes,
         walletRes,
         pendingRes,
         transactionsRes,
@@ -253,6 +265,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       if (cheapRes.status === 'fulfilled' && cheapRes.value.data?.data) {
         const data = Array.isArray(cheapRes.value.data.data) ? cheapRes.value.data.data : [];
         allNumbers = [...allNumbers, ...data];
+      }
+      if (offerOrdersRes.status === 'fulfilled' && offerOrdersRes.value.data?.data) {
+        const data = Array.isArray(offerOrdersRes.value.data.data) ? offerOrdersRes.value.data.data : [];
+        allNumbers = [...allNumbers, ...data];
+      }
+      if (offerRes.status === 'fulfilled' && offerRes.value.data?.data) {
+        setFeaturedOffers(Array.isArray(offerRes.value.data.data) ? offerRes.value.data.data : []);
       }
 
       const activeCount = allNumbers.filter((n) =>
@@ -285,9 +304,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         'credit_topup',
         'credit_usage',
         'withdrawal',
+        'offer_purchase',
       ];
       const categoryColors: Record<string, string> = {
         Numbers: '#3B82F6',
+        Offers: '#2563EB',
         eSIM: '#10B981',
         Cards: '#8B5CF6',
         Proxies: '#F97316',
@@ -296,6 +317,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const formatTypeName = (type: string) => {
         const map: Record<string, string> = {
           number_purchase: 'Numbers',
+          offer_purchase: 'Offers',
           esim_purchase: 'eSIM',
           esim_topup: 'eSIM',
           card_issue: 'Cards',
@@ -652,6 +674,89 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </>
           )}
 
+          {featuredOffers.length > 0 && (
+            <View
+              style={[
+                s.flatSectionCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, marginBottom: 16 },
+              ]}
+            >
+              <View style={s.sectionHeaderRow}>
+                <Text style={[s.sectionTitle, { color: colors.text }]}>Offers</Text>
+                {featuredOffers.length > 1 && (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity onPress={() => setOfferIndex((i) => (i - 1 + featuredOffers.length) % featuredOffers.length)}>
+                      <ChevronLeft size={20} color={colors.text} />
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setOfferIndex((i) => (i + 1) % featuredOffers.length)}>
+                      <ChevronRight size={20} color={colors.text} />
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+              {(() => {
+                const current = featuredOffers[offerIndex % featuredOffers.length];
+                if (!current) return null;
+                return (
+                  <>
+                    <Text style={[s.sectionTitle, { color: colors.text, marginBottom: 4 }]}>{current.foxServiceName}</Text>
+                    <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 8 }}>{current.formatted}</Text>
+                    {current.locked ? (
+                      <Text style={{ color: colors.textMuted, fontSize: 13 }}>{current.lockReason}</Text>
+                    ) : (
+                      <>
+                        {current.requiresCoupon && (
+                          <TextInput
+                            value={offerCoupon}
+                            onChangeText={setOfferCoupon}
+                            placeholder="Coupon code"
+                            placeholderTextColor={colors.textMuted}
+                            autoCapitalize="characters"
+                            style={{
+                              borderWidth: 1,
+                              borderColor: colors.border,
+                              borderRadius: 10,
+                              paddingHorizontal: 12,
+                              paddingVertical: 10,
+                              color: colors.text,
+                              marginBottom: 10,
+                            }}
+                          />
+                        )}
+                        <TouchableOpacity
+                          disabled={buyingOffer}
+                          onPress={async () => {
+                            if (current.requiresCoupon && !offerCoupon.trim()) {
+                              showToast('Enter your offer coupon', 'error');
+                              return;
+                            }
+                            setBuyingOffer(true);
+                            try {
+                              await apiClient.post('/offers/purchase', {
+                                offerId: current.id,
+                                couponCode: offerCoupon.trim() || undefined,
+                              });
+                              showToast('Offer purchased', 'success');
+                              refreshUser?.();
+                              onNavigateToNumbers?.();
+                            } catch (err: any) {
+                              showToast(err?.response?.data?.message || 'Could not buy this offer', 'error');
+                            } finally {
+                              setBuyingOffer(false);
+                            }
+                          }}
+                          style={{ backgroundColor: '#2563eb', borderRadius: 999, paddingVertical: 12, alignItems: 'center' }}
+                        >
+                          <Text style={{ color: '#fff', fontWeight: '700' }}>{buyingOffer ? 'Buying...' : 'Buy offer'}</Text>
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
+            </View>
+          )}
+
           {/* ── 4. SPENDING OVERVIEW (With Animated SVG Empty State for New Users!) ── */}
           {settings.showDashboardBreakdown && (
             <View
@@ -944,6 +1049,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   />
                 ) : (
                   recentTransactions.map((tx, idx) => {
+                    const txStatus = (tx.status || 'completed').toLowerCase();
+                    const isFailed = txStatus === 'failed';
+                    const isPending = txStatus === 'pending';
                     const isCredit = ['deposit', 'refund', 'referral_bonus'].includes(
                       tx.type
                     );
@@ -958,18 +1066,37 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           },
                         ]}
                       >
-                        {isCredit ? (
+                        {isFailed ? (
+                          <XCircle size={17} color={colors.danger} />
+                        ) : isPending ? (
+                          <Clock size={17} color={colors.warning} />
+                        ) : isCredit ? (
                           <ArrowDownLeft size={17} color={colors.success} />
                         ) : (
                           <ArrowUpRight size={17} color={colors.textMuted} />
                         )}
                         <View style={{ flex: 1, marginLeft: 10 }}>
-                          <Text
-                            style={[s.flatRowTitle, { color: colors.text }]}
-                            numberOfLines={1}
-                          >
-                            {tx.description || tx.type.replace(/_/g, ' ')}
-                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text
+                              style={[
+                                s.flatRowTitle,
+                                { color: isFailed ? colors.textMuted : colors.text },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {tx.description || tx.type.replace(/_/g, ' ')}
+                            </Text>
+                            {isPending && (
+                              <View style={[s.microStatusPill, { backgroundColor: 'rgba(245, 158, 11, 0.14)' }]}>
+                                <Text style={[s.microStatusPillText, { color: '#F59E0B' }]}>PENDING</Text>
+                              </View>
+                            )}
+                            {isFailed && (
+                              <View style={[s.microStatusPill, { backgroundColor: 'rgba(239, 68, 68, 0.14)' }]}>
+                                <Text style={[s.microStatusPillText, { color: '#EF4444' }]}>FAILED</Text>
+                              </View>
+                            )}
+                          </View>
                           <Text style={[s.flatRowSub, { color: colors.textMuted }]}>
                             {timeAgo(tx.createdAt)}
                           </Text>
@@ -977,12 +1104,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         <Text
                           style={[
                             s.flatRowAmount,
-                            { color: isCredit ? colors.success : colors.text },
+                            {
+                              color: isFailed
+                                ? colors.textMuted
+                                : isPending
+                                ? colors.warning
+                                : isCredit
+                                ? colors.success
+                                : colors.text,
+                              textDecorationLine: isFailed ? 'line-through' : 'none',
+                            },
                           ]}
                         >
                           {balanceHidden
                             ? '••••'
-                            : `${isCredit ? '+' : '-'}${formatCurrency(
+                            : `${isFailed ? '' : isCredit ? '+' : '-'}${formatCurrency(
                                 tx.amount,
                                 (tx.currency as any) || displayCurrency
                               )}`}
@@ -1234,5 +1370,15 @@ const s = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#F59E0B',
+  },
+  microStatusPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  microStatusPillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.3,
   },
 });

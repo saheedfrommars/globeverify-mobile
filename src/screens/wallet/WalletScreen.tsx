@@ -30,6 +30,8 @@ import {
   ShieldCheck,
   Globe,
   Bot,
+  XCircle,
+  Clock,
 } from 'lucide-react-native';
 import { useAuth } from '../../context/AuthContext';
 import { useAppSettings } from '../../context/WalletSettingsContext';
@@ -43,6 +45,7 @@ import { Skeleton, SkeletonListItem } from '../../components/ui/Skeleton';
 import { AnimatedEmptyState } from '../../components/ui/AnimatedEmptyState';
 import { ModernHeader } from '../../components/navigation/ModernHeader';
 import { ModernBottomNav, NavTabId } from '../../components/navigation/ModernBottomNav';
+import { socketService } from '../../services/socketService';
 
 const PAD = 16;
 const LOADING_TIMEOUT_MS = 2200;
@@ -229,6 +232,49 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
     triggerHaptic('light');
     await Promise.all([fetchWalletData(), refreshUser()]);
     setRefreshing(false);
+  };
+
+  useEffect(() => {
+    const unsubFailed = socketService.subscribe('deposit_failed', () => {
+      fetchWalletData();
+      showToast('Deposit failed or expired', 'error');
+    });
+    const unsubCompleted = socketService.subscribe('deposit_completed', () => {
+      fetchWalletData();
+      refreshUser();
+      showToast('Deposit completed successfully!', 'success');
+    });
+    const unsubTx = socketService.subscribe('transaction_updated', () => {
+      fetchWalletData();
+    });
+    return () => {
+      unsubFailed();
+      unsubCompleted();
+      unsubTx();
+    };
+  }, [fetchWalletData, refreshUser, showToast]);
+
+  const handleCancelDeposit = (tx: TransactionItem) => {
+    showDialog({
+      title: 'Cancel Pending Deposit?',
+      message: `Do you want to cancel this pending deposit of ${userSymbol}${parseFloat(String(tx.amount || 0)).toLocaleString()}? It will be marked as failed.`,
+      variant: 'danger',
+      confirmText: 'Yes, Cancel Deposit',
+      cancelText: 'Keep Waiting',
+      onConfirm: async () => {
+        try {
+          triggerHaptic('medium');
+          await apiClient.post('/payments/cancel-deposit', {
+            transactionId: tx.id || tx._id,
+            reference: tx.metadata?.reference,
+          });
+          showToast('Deposit marked as failed', 'info');
+          await fetchWalletData();
+        } catch (err: any) {
+          showToast(err?.response?.data?.message || 'Failed to cancel deposit', 'error');
+        }
+      },
+    });
   };
 
   const handleDeposit = async () => {
@@ -923,6 +969,9 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
               >
                 {filteredTransactions.map((tx, idx) => {
                   const t = (tx.type || '').toLowerCase();
+                  const txStatus = (tx.status || 'completed').toLowerCase();
+                  const isFailed = txStatus === 'failed';
+                  const isPending = txStatus === 'pending';
                   const isCredit = [
                     'deposit',
                     'refund',
@@ -945,7 +994,11 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                         },
                       ]}
                     >
-                      {isRefund ? (
+                      {isFailed ? (
+                        <XCircle size={17} color={colors.danger} />
+                      ) : isPending ? (
+                        <Clock size={17} color={colors.warning} />
+                      ) : isRefund ? (
                         <RotateCcw size={17} color={colors.warning} />
                       ) : isCredit ? (
                         <ArrowDownLeft size={17} color={colors.success} />
@@ -954,30 +1007,65 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                       )}
 
                       <View style={s.txMidCol}>
-                        <Text
-                          style={[s.txTitle, { color: colors.text }]}
-                          numberOfLines={1}
-                        >
-                          {tx.description || tx.type.replace(/_/g, ' ')}
-                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <Text
+                            style={[
+                              s.txTitle,
+                              { color: isFailed ? colors.textMuted : colors.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {tx.description || tx.type.replace(/_/g, ' ')}
+                          </Text>
+                          {isPending && (
+                            <View style={[s.microStatusPill, { backgroundColor: 'rgba(245, 158, 11, 0.14)' }]}>
+                              <Text style={[s.microStatusPillText, { color: '#F59E0B' }]}>PENDING</Text>
+                            </View>
+                          )}
+                          {isFailed && (
+                            <View style={[s.microStatusPill, { backgroundColor: 'rgba(239, 68, 68, 0.14)' }]}>
+                              <Text style={[s.microStatusPillText, { color: '#EF4444' }]}>FAILED</Text>
+                            </View>
+                          )}
+                        </View>
                         <Text style={[s.txSub, { color: colors.textMuted }]}>
                           {formatDateShort(tx.createdAt)}
                         </Text>
                       </View>
 
-                      <Text
-                        style={[
-                          s.txAmount,
-                          { color: isCredit ? colors.success : colors.text },
-                        ]}
-                      >
-                        {balanceHidden
-                          ? '••••'
-                          : `${isCredit ? '+' : '-'}${formatCurrency(
-                              tx.amount,
-                              txCurr
-                            )}`}
-                      </Text>
+                      <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                        <Text
+                          style={[
+                            s.txAmount,
+                            {
+                              color: isFailed
+                                ? colors.textMuted
+                                : isPending
+                                ? colors.warning
+                                : isCredit
+                                ? colors.success
+                                : colors.text,
+                              textDecorationLine: isFailed ? 'line-through' : 'none',
+                            },
+                          ]}
+                        >
+                          {balanceHidden
+                            ? '••••'
+                            : `${isFailed ? '' : isCredit ? '+' : '-'}${formatCurrency(
+                                tx.amount,
+                                txCurr
+                              )}`}
+                        </Text>
+                        {isPending && t === 'deposit' && (
+                          <TouchableOpacity
+                            onPress={() => handleCancelDeposit(tx)}
+                            style={s.cancelPendingBtn}
+                            activeOpacity={0.7}
+                          >
+                            <Text style={s.cancelPendingBtnText}>Cancel</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
                     </View>
                   );
                 })}
@@ -1319,5 +1407,26 @@ const s = StyleSheet.create({
   txAmount: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  microStatusPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  microStatusPillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  cancelPendingBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 5,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+  },
+  cancelPendingBtnText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#EF4444',
   },
 });

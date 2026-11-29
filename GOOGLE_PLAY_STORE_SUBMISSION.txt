@@ -88,10 +88,10 @@ URL: https://globeverify.com/privacy
 Select: "All or some functionality is restricted"
 Click "Add new instructions":
 • Title: Test Reviewer Account
-• Username / Email: reviewer@globeverify.com
-• Password: GlobeVerify2026!
+• Username / Email: antigravity@globeverify.com
+• Password: antigravity@globeverify.com
 • Explanation:
-  "This account is pre-configured with a test balance of $15.00 USD. Reviewers can log in immediately with 2FA disabled to test purchasing virtual numbers, receiving SMS verification codes, and viewing rentals."
+  "This account is pre-configured with a test balance. Reviewers can log in immediately with 2FA disabled to test purchasing virtual numbers, receiving SMS verification codes, and viewing rentals."
 
 [Ads]:
 Select: "No, my app does not contain ads"

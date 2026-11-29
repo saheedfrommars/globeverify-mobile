@@ -211,9 +211,10 @@ export const MyNumbersScreen: React.FC<MyNumbersScreenProps> = ({
     }, LOADING_TIMEOUT_MS);
 
     try {
-      const [numbersRes, cheapRes, pendingRes] = await Promise.allSettled([
+      const [numbersRes, cheapRes, offerRes, pendingRes] = await Promise.allSettled([
         apiClient.get('/numbers/my-numbers', { timeout: 5000 }),
         apiClient.get('/cheap/my-numbers', { timeout: 5000 }),
+        apiClient.get('/offers/my-orders', { timeout: 5000 }),
         apiClient.get('/numbers/pending', { timeout: 5000 }),
       ]);
 
@@ -236,6 +237,10 @@ export const MyNumbersScreen: React.FC<MyNumbersScreenProps> = ({
       }
       if (cheapRes.status === 'fulfilled' && cheapRes.value.data?.data) {
         const d = Array.isArray(cheapRes.value.data.data) ? cheapRes.value.data.data : [];
+        allNumbers = [...allNumbers, ...d];
+      }
+      if (offerRes.status === 'fulfilled' && offerRes.value.data?.data) {
+        const d = Array.isArray(offerRes.value.data.data) ? offerRes.value.data.data : [];
         allNumbers = [...allNumbers, ...d];
       }
 
@@ -316,6 +321,8 @@ export const MyNumbersScreen: React.FC<MyNumbersScreenProps> = ({
     try {
       if (type === 'cheap') {
         await apiClient.get(`/cheap/status/${numId}`);
+      } else if (type === 'offer') {
+        await apiClient.get(`/offers/status/${numId}`);
       } else {
         await apiClient.get(`/numbers/${numId}/check-otp`);
       }
@@ -368,6 +375,8 @@ export const MyNumbersScreen: React.FC<MyNumbersScreenProps> = ({
         try {
           if (type === 'cheap') {
             await apiClient.post(`/cheap/cancel/${numId}`);
+          } else if (type === 'offer') {
+            await apiClient.post(`/offers/cancel/${numId}`);
           } else {
             await apiClient.post(`/numbers/${numId}/cancel`);
           }
@@ -741,6 +750,11 @@ export const MyNumbersScreen: React.FC<MyNumbersScreenProps> = ({
                           <Text style={[s.cheapBadgeText, { color: colors.primary }]}>CHEAP</Text>
                         </View>
                       )}
+                      {num.type === 'offer' && (
+                        <View style={[s.cheapBadgePill, { backgroundColor: colors.isDark ? '#1E293B' : '#EFF6FF' }]}>
+                          <Text style={[s.cheapBadgeText, { color: colors.primary }]}>OFFER</Text>
+                        </View>
+                      )}
                     </View>
                     <View
                       style={[
@@ -959,7 +973,7 @@ export const MyNumbersScreen: React.FC<MyNumbersScreenProps> = ({
                         )}
                       </>
                     ) : (
-                      num.type !== 'rental' && num.type !== 'cheap' && (
+                      num.type !== 'rental' && num.type !== 'cheap' && num.type !== 'offer' && (
                         <TouchableOpacity
                           style={[
                             s.outlineActionBtn,

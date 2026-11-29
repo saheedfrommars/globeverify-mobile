@@ -13,6 +13,9 @@ export type SupportedSocketEvent =
   | 'call_transcription_update'
   | 'chat_message_received'
   | 'balance_updated'
+  | 'deposit_failed'
+  | 'deposit_completed'
+  | 'transaction_updated'
   | 'telegram_linked'
   | 'telegram_unlinked';
 
@@ -96,6 +99,9 @@ class RealtimeSocketService {
       'call_transcription_update',
       'chat_message_received',
       'balance_updated',
+      'deposit_failed',
+      'deposit_completed',
+      'transaction_updated',
       'telegram_linked',
       'telegram_unlinked',
     ];

@@ -91,10 +91,10 @@ Resulting Age Rating: 4+ (or 12+ if mild online interactions are flagged)
 YES (Check the box)
 
 [User Name / Email]:
-reviewer@globeverify.com  <-- (Replace with your actual test account email)
+antigravity@globeverify.com
 
 [Password]:
-GlobeVerify2026!  <-- (Replace with your actual test account password)
+antigravity@globeverify.com
 
 [Two-Factor Authentication]:
 DISABLED on reviewer account (Ensure 2FA is turned OFF so Apple reviewer logs in immediately)
@@ -109,8 +109,8 @@ Dear Apple App Review Team,
 Thank you for reviewing GlobeVerify.
 
 1. TEST CREDENTIALS:
-- Email: reviewer@globeverify.com
-- Password: GlobeVerify2026!
+- Email: antigravity@globeverify.com
+- Password: antigravity@globeverify.com
 - 2FA is disabled on this account for streamlined evaluation.
 - This account has been pre-credited with a testing balance of $15.00 USD. You can test buying a virtual number, receiving SMS verification, and creating a rental line immediately without depositing any funds.
 

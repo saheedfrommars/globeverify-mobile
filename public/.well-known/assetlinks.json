@@ -1,0 +1,17 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.globeverify.app",
+      "sha256_cert_fingerprints": [
+        "7D:8B:F8:0E:3F:1D:02:B9:02:48:02:D4:7F:7B:58:EE:8E:E4:72:1F:E2:0F:A8:FB:0D:63:A3:37:16:D2:A8:CB",
+        "A3:E6:1A:9F:DA:D7:3E:AA:CB:EC:26:84:18:FC:3B:16:3C:34:33:C4:58:8B:F5:52:69:7D:E9:B4:7E:4C:97:29",
+        "3E:B9:15:5D:6A:F4:90:BE:93:59:F6:62:A6:3C:AB:ED:D7:88:FB:20:20:EC:83:D7:7F:5E:0E:9E:2F:11:5C:9B"
+      ]
+    }
+  }
+]

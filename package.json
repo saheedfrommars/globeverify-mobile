@@ -44,7 +44,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "postinstall": "node scripts/patch-expo-notifications.js"
+    "postinstall": "node scripts/patch-expo-notifications.js",
+    "assetlinks:sync": "node scripts/sync-assetlinks.mjs"
   },
   "private": true
 }
