@@ -32,7 +32,14 @@ import {
   Bot,
   XCircle,
   Clock,
+  Building2,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
 } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useAuth } from '../../context/AuthContext';
 import { useAppSettings } from '../../context/WalletSettingsContext';
 import apiClient, {
@@ -63,6 +70,15 @@ interface TransactionItem {
     paymentMethod?: string;
     reference?: string;
   };
+}
+
+interface VirtualBankAccount {
+  _id?: string;
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  currency?: string;
+  status?: string;
 }
 
 interface WalletScreenProps {
@@ -115,6 +131,13 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
   );
   const [processingDeposit, setProcessingDeposit] = useState(false);
 
+  // Dedicated Virtual Bank Account (NGN users only)
+  const [virtualAccount, setVirtualAccount] = useState<VirtualBankAccount | null>(null);
+  const [loadingVba, setLoadingVba] = useState(false);
+  const [creatingVba, setCreatingVba] = useState(false);
+  const [copiedAcct, setCopiedAcct] = useState(false);
+  const [showCryptoPanel, setShowCryptoPanel] = useState(false);
+
   const initialCachedTx = getMemoryCache<TransactionItem[]>('wallet_transactions');
 
   const [loading, setLoading] = useState(!initialCachedTx);
@@ -138,7 +161,10 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
     }
   }, [initialCachedTx]);
 
+  const isAccountNgn = (user?.currency || 'USD').toUpperCase() === 'NGN';
   const isUserNgn = displayCurrency === 'NGN';
+  const hasDedicatedAccount = Boolean(isAccountNgn && isUserNgn && virtualAccount?.accountNumber);
+  const effectivePaymentMode: 'fiat' | 'crypto' = hasDedicatedAccount ? 'crypto' : paymentMode;
   const userSymbol = isUserNgn ? '₦' : '$';
   const quickPresets = isUserNgn ? PRESETS_NGN : PRESETS_USD;
   const balanceHidden = settings.privacyHideBalance;
@@ -162,13 +188,18 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
     }, LOADING_TIMEOUT_MS);
 
     try {
-      const [txRes, methodsRes] = await Promise.allSettled([
+      const [txRes, methodsRes, vbaRes] = await Promise.allSettled([
         apiClient.get('/wallet/transactions?limit=40', {
           timeout: LOADING_TIMEOUT_MS,
         }),
         apiClient.get('/payments/methods', {
           timeout: LOADING_TIMEOUT_MS,
         }),
+        isAccountNgn
+          ? apiClient.get('/payments/virtual-account', {
+              timeout: LOADING_TIMEOUT_MS,
+            })
+          : Promise.resolve({ data: { success: true, data: null } }),
       ]);
 
       if (txRes.status === 'fulfilled') {
@@ -192,13 +223,60 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
           setPaymentMode('crypto');
         }
       }
+
+      if (vbaRes.status === 'fulfilled' && vbaRes.value?.data?.data?.accountNumber) {
+        setVirtualAccount(vbaRes.value.data.data);
+      } else if (!isAccountNgn) {
+        setVirtualAccount(null);
+      }
     } catch (err) {
       console.warn('[WalletScreen] fetch error:', err);
     } finally {
       clearTimeout(timeoutId);
       setLoading(false);
     }
-  }, []);
+  }, [isAccountNgn]);
+
+  const handleCopyAccountNumber = async () => {
+    if (!virtualAccount?.accountNumber) return;
+    await Clipboard.setStringAsync(virtualAccount.accountNumber);
+    triggerHaptic('light');
+    setCopiedAcct(true);
+    showToast('Account number copied!', 'success');
+    setTimeout(() => setCopiedAcct(false), 2000);
+  };
+
+  const handleCreateVirtualAccount = async () => {
+    setCreatingVba(true);
+    triggerHaptic('medium');
+    try {
+      const res = await apiClient.post('/payments/virtual-account', {
+        paymentType: 'flexible',
+      });
+      if (res.data?.kycRequired && res.data?.kycUrl) {
+        showToast('Complete quick BVN/NIN verification to get your bank account.', 'info');
+        await Linking.openURL(res.data.kycUrl);
+        return;
+      }
+      if (res.data?.success && res.data?.data?.accountNumber) {
+        setVirtualAccount(res.data.data);
+        setShowCryptoPanel(false);
+        showToast('Your dedicated Naira bank account is ready!', 'success');
+      } else {
+        showToast(res.data?.message || 'Could not generate bank account right now.', 'error');
+      }
+    } catch (err: any) {
+      const data = err?.response?.data || {};
+      if (data?.kycRequired && data?.kycUrl) {
+        showToast('Complete quick BVN/NIN verification to get your bank account.', 'info');
+        await Linking.openURL(data.kycUrl);
+      } else {
+        showToast(data?.message || 'Could not generate bank account right now.', 'error');
+      }
+    } finally {
+      setCreatingVba(false);
+    }
+  };
 
   useEffect(() => {
     fetchWalletData();
@@ -247,10 +325,20 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
     const unsubTx = socketService.subscribe('transaction_updated', () => {
       fetchWalletData();
     });
+    const unsubVba = socketService.subscribe('virtual_account_created', (data: any) => {
+      if (data?.accountNumber) {
+        setVirtualAccount(data);
+        setShowCryptoPanel(false);
+        showToast('Your dedicated bank account is ready!', 'success');
+      } else {
+        fetchWalletData();
+      }
+    });
     return () => {
       unsubFailed();
       unsubCompleted();
       unsubTx();
+      unsubVba();
     };
   }, [fetchWalletData, refreshUser, showToast]);
 
@@ -289,7 +377,7 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
       return;
     }
 
-    if (paymentMode === 'fiat' && paymentMethods.fiat?.enabled === false) {
+    if (effectivePaymentMode === 'fiat' && paymentMethods.fiat?.enabled === false) {
       showDialog({
         title: 'Card / Bank Unavailable',
         message:
@@ -302,7 +390,7 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
       return;
     }
 
-    if (paymentMode === 'crypto' && paymentMethods.crypto?.enabled === false) {
+    if (effectivePaymentMode === 'crypto' && paymentMethods.crypto?.enabled === false) {
       showDialog({
         title: 'Crypto Unavailable',
         message:
@@ -320,7 +408,7 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
 
     try {
       let res;
-      if (paymentMode === 'fiat') {
+      if (effectivePaymentMode === 'fiat') {
         // Matches frontend-globeverify WalletPage.tsx -> POST /payments/top-up
         res = await apiClient.post('/payments/top-up', {
           amount: numAmount,
@@ -344,7 +432,7 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
 
       if (checkoutUrl) {
         showToast(
-          paymentMode === 'crypto'
+          effectivePaymentMode === 'crypto'
             ? 'Opening secure crypto checkout...'
             : 'Opening secure payment checkout...',
           'success'
@@ -634,180 +722,385 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                 Choose your preferred payment method below to fund your account
               </Text>
 
-              {/* Gateway Card 1: Naira (₦) Card / Bank Transfer */}
-              <TouchableOpacity
-                onPress={() => {
-                  triggerHaptic('selection');
-                  setPaymentMode('fiat');
-                }}
-                style={[
-                  s.gatewayCard,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor:
-                      paymentMode === 'fiat' ? '#3B82F6' : colors.border,
-                    borderWidth: paymentMode === 'fiat' ? 1.5 : 1,
-                  },
-                ]}
-                activeOpacity={0.85}
-              >
-                <View style={s.gatewayTopRow}>
+              {/* CASE 1: NGN user HAS a dedicated bank account -> Fold Fiat & display account number */}
+              {hasDedicatedAccount && virtualAccount ? (
+                <View style={{ gap: 10 }}>
                   <View
                     style={[
-                      s.gatewayIconBox,
+                      s.vbaCard,
                       {
                         backgroundColor: colors.isDark
-                          ? 'rgba(59, 130, 246, 0.14)'
-                          : '#E0EAFF',
+                          ? 'rgba(16, 185, 129, 0.09)'
+                          : '#ECFDF5',
+                        borderColor: colors.isDark
+                          ? 'rgba(16, 185, 129, 0.35)'
+                          : '#A7F3D0',
                       },
                     ]}
                   >
-                    <CreditCard size={18} color="#2563EB" strokeWidth={2.1} />
-                  </View>
-
-                  {paymentMode === 'fiat' ? (
-                    <View style={s.activeGreenPill}>
-                      <Text style={s.activeGreenPillText}>ACTIVE</Text>
-                    </View>
-                  ) : (
-                    <Text
-                      style={[s.selectLabelText, { color: colors.textMuted }]}
-                    >
-                      SELECT
-                    </Text>
-                  )}
-                </View>
-
-                <Text style={[s.gatewayTitle, { color: colors.text }]}>
-                  {isUserNgn
-                    ? 'Naira (₦) Card / Bank Transfer'
-                    : 'Debit/Credit Card & Bank'}
-                </Text>
-                <Text style={[s.gatewayDesc, { color: colors.textMuted }]}>
-                  {isUserNgn
-                    ? 'Pay instantly with Nigerian ATM cards, USSD, or direct bank transfer.'
-                    : 'Instant local and international card payments via secure gateway.'}
-                </Text>
-
-                <View
-                  style={[s.gatewayFooter, { borderTopColor: colors.border }]}
-                >
-                  <Text style={[s.gatewayFooterLeft, { color: colors.text }]}>
-                    {isUserNgn ? 'NG NGN (Naira)' : `${displayCurrency} Card`}
-                  </Text>
-                  <Text style={s.instantCheckoutText}>Instant Checkout ⚡</Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Gateway Card 2: Cryptocurrency Gateway */}
-              <TouchableOpacity
-                onPress={() => {
-                  triggerHaptic('selection');
-                  setPaymentMode('crypto');
-                }}
-                style={[
-                  s.gatewayCard,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor:
-                      paymentMode === 'crypto' ? '#8B5CF6' : colors.border,
-                    borderWidth: paymentMode === 'crypto' ? 1.5 : 1,
-                  },
-                ]}
-                activeOpacity={0.85}
-              >
-                <View style={s.gatewayTopRow}>
-                  <View
-                    style={[
-                      s.gatewayIconBox,
-                      {
-                        backgroundColor: colors.isDark
-                          ? 'rgba(139, 92, 246, 0.14)'
-                          : '#F3E8FF',
-                      },
-                    ]}
-                  >
-                    <Coins size={18} color="#8B5CF6" strokeWidth={2.1} />
-                  </View>
-
-                  {paymentMode === 'crypto' ? (
-                    <View style={s.activeGreenPill}>
-                      <Text style={s.activeGreenPillText}>ACTIVE</Text>
-                    </View>
-                  ) : (
-                    <Text
-                      style={[s.selectLabelText, { color: colors.textMuted }]}
-                    >
-                      SELECT
-                    </Text>
-                  )}
-                </View>
-
-                <Text style={[s.gatewayTitle, { color: colors.text }]}>
-                  Cryptocurrency Gateway
-                </Text>
-                <Text style={[s.gatewayDesc, { color: colors.textMuted }]}>
-                  Pay with USDT, Bitcoin, TRON, Ethereum, Litecoin, SOL & more
-                  via secure hosted checkout.
-                </Text>
-
-                <View
-                  style={[s.gatewayFooter, { borderTopColor: colors.border }]}
-                >
-                  <Text style={[s.gatewayFooterLeft, { color: colors.text }]}>
-                    🌐 Multi-Chain Crypto
-                  </Text>
-                  <Text style={s.instantCheckoutText}>Instant Checkout ⚡</Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Quick Select Presets */}
-              <View style={{ gap: 8, marginTop: 4 }}>
-                <Text style={[s.presetsLabel, { color: colors.textMuted }]}>
-                  Quick select amount ({displayCurrency}):
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8 }}
-                >
-                  {quickPresets.map((preset) => {
-                    const isSelected = parseFloat(depositAmount) === preset;
-                    return (
-                      <TouchableOpacity
-                        key={preset}
-                        onPress={() => {
-                          triggerHaptic('selection');
-                          setDepositAmount(String(preset));
-                        }}
+                    <View style={s.vbaTopRow}>
+                      <View style={s.vbaBankLeft}>
+                        <View style={s.vbaIconBox}>
+                          <Building2 size={16} color="#10B981" strokeWidth={2.2} />
+                        </View>
+                        <View>
+                          <Text style={[s.vbaMiniLabel, { color: colors.textMuted }]}>
+                            DEDICATED BANK ACCOUNT
+                          </Text>
+                          <Text style={[s.vbaBankName, { color: colors.text }]}>
+                            {virtualAccount.bankName}
+                          </Text>
+                        </View>
+                      </View>
+                      <View
                         style={[
-                          s.presetChip,
+                          s.vbaBadge,
                           {
-                            backgroundColor: isSelected
-                              ? colors.primarySoft
-                              : colors.surface,
-                            borderColor: isSelected
-                              ? colors.primary
-                              : colors.border,
+                            backgroundColor:
+                              paymentMethods.fiat?.enabled === false
+                                ? 'rgba(245, 158, 11, 0.16)'
+                                : 'rgba(16, 185, 129, 0.16)',
                           },
                         ]}
                       >
                         <Text
                           style={[
-                            s.presetChipText,
+                            s.vbaBadgeText,
                             {
-                              color: isSelected ? colors.primary : colors.text,
+                              color:
+                                paymentMethods.fiat?.enabled === false
+                                  ? '#D97706'
+                                  : '#059669',
                             },
                           ]}
                         >
-                          {userSymbol}
-                          {preset.toLocaleString()}
+                          {paymentMethods.fiat?.enabled === false
+                            ? 'Maintenance'
+                            : 'Auto-Credit'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View
+                      style={[
+                        s.vbaNumberBox,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[s.vbaAcctNumber, { color: colors.text }]}
+                          selectable
+                        >
+                          {virtualAccount.accountNumber}
+                        </Text>
+                        <Text
+                          style={[s.vbaAcctName, { color: colors.textMuted }]}
+                          numberOfLines={1}
+                        >
+                          {virtualAccount.accountName}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={handleCopyAccountNumber}
+                        style={[
+                          s.vbaCopyBtn,
+                          copiedAcct && { backgroundColor: '#10B981', borderColor: '#10B981' },
+                        ]}
+                        activeOpacity={0.8}
+                      >
+                        {copiedAcct ? (
+                          <Check size={13} color="#FFFFFF" />
+                        ) : (
+                          <Copy size={13} color="#10B981" />
+                        )}
+                        <Text
+                          style={[
+                            s.vbaCopyText,
+                            copiedAcct && { color: '#FFFFFF' },
+                          ]}
+                        >
+                          {copiedAcct ? 'Copied' : 'Copy'}
                         </Text>
                       </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+                    </View>
+
+                    <Text style={[s.vbaFootnote, { color: colors.textMuted }]}>
+                      {paymentMethods.fiat?.enabled === false
+                        ? paymentMethods.fiat?.reason ||
+                          'Deposits are under maintenance. Transfers will be reviewed and credited shortly.'
+                        : 'Transfer any amount from any Nigerian bank app — your NGN wallet credits automatically.'}
+                    </Text>
+                  </View>
+
+                  {/* Compact Crypto Toggle (Fiat button hidden / folded) */}
+                  {paymentMethods.crypto?.enabled !== false && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        setShowCryptoPanel((prev) => !prev);
+                      }}
+                      style={[
+                        s.compactSingleCryptoBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: showCryptoPanel ? '#8B5CF6' : colors.border,
+                        },
+                      ]}
+                      activeOpacity={0.82}
+                    >
+                      <View style={s.compactBtnLeft}>
+                        <View
+                          style={[
+                            s.compactIconBox,
+                            {
+                              backgroundColor: colors.isDark
+                                ? 'rgba(139, 92, 246, 0.16)'
+                                : '#F3E8FF',
+                            },
+                          ]}
+                        >
+                          <Coins size={15} color="#8B5CF6" strokeWidth={2.2} />
+                        </View>
+                        <Text style={[s.compactBtnLabel, { color: colors.text }]}>
+                          Pay with Crypto
+                        </Text>
+                      </View>
+                      <View style={s.compactBtnLeft}>
+                        <Text style={[s.compactTagText, { color: colors.textMuted }]}>
+                          USDT · BTC
+                        </Text>
+                        {showCryptoPanel ? (
+                          <ChevronUp size={15} color={colors.textMuted} />
+                        ) : (
+                          <ChevronDown size={15} color={colors.textMuted} />
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {/* CASE 2: Compact Equal-Length Side-by-Side Fiat & Crypto Buttons */}
+                  <View style={s.compactModeRow}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        setPaymentMode('fiat');
+                      }}
+                      style={[
+                        s.compactModeBtn,
+                        {
+                          backgroundColor:
+                            paymentMode === 'fiat'
+                              ? colors.isDark
+                                ? 'rgba(59, 130, 246, 0.14)'
+                                : '#EFF6FF'
+                              : colors.surface,
+                          borderColor:
+                            paymentMode === 'fiat' ? '#3B82F6' : colors.border,
+                        },
+                      ]}
+                      activeOpacity={0.82}
+                    >
+                      <View style={s.compactBtnLeft}>
+                        <View
+                          style={[
+                            s.compactIconBox,
+                            {
+                              backgroundColor: colors.isDark
+                                ? 'rgba(59, 130, 246, 0.16)'
+                                : '#DBEAFE',
+                            },
+                          ]}
+                        >
+                          <CreditCard size={14} color="#2563EB" strokeWidth={2.2} />
+                        </View>
+                        <View style={s.compactTextCol}>
+                          <Text
+                            style={[s.compactBtnLabel, { color: colors.text }]}
+                            numberOfLines={1}
+                          >
+                            {isUserNgn ? 'Naira (₦)' : 'Card & Bank'}
+                          </Text>
+                          <Text
+                            style={[s.compactBtnSub, { color: colors.textMuted }]}
+                            numberOfLines={1}
+                          >
+                            {isUserNgn
+                              ? 'Card, USSD, Bank Transfer'
+                              : 'Debit / Credit Card & Bank'}
+                          </Text>
+                        </View>
+                      </View>
+                      <View
+                        style={[
+                          s.compactDot,
+                          {
+                            backgroundColor:
+                              paymentMode === 'fiat' ? '#10B981' : colors.border,
+                          },
+                        ]}
+                      />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        setPaymentMode('crypto');
+                      }}
+                      style={[
+                        s.compactModeBtn,
+                        {
+                          backgroundColor:
+                            paymentMode === 'crypto'
+                              ? colors.isDark
+                                ? 'rgba(139, 92, 246, 0.14)'
+                                : '#F5F3FF'
+                              : colors.surface,
+                          borderColor:
+                            paymentMode === 'crypto' ? '#8B5CF6' : colors.border,
+                        },
+                      ]}
+                      activeOpacity={0.82}
+                    >
+                      <View style={s.compactBtnLeft}>
+                        <View
+                          style={[
+                            s.compactIconBox,
+                            {
+                              backgroundColor: colors.isDark
+                                ? 'rgba(139, 92, 246, 0.16)'
+                                : '#EDE9FE',
+                            },
+                          ]}
+                        >
+                          <Coins size={14} color="#8B5CF6" strokeWidth={2.2} />
+                        </View>
+                        <View style={s.compactTextCol}>
+                          <Text
+                            style={[s.compactBtnLabel, { color: colors.text }]}
+                            numberOfLines={1}
+                          >
+                            Crypto
+                          </Text>
+                          <Text
+                            style={[s.compactBtnSub, { color: colors.textMuted }]}
+                            numberOfLines={1}
+                          >
+                            USDT, BTC, TRX, ETH, SOL
+                          </Text>
+                        </View>
+                      </View>
+                      <View
+                        style={[
+                          s.compactDot,
+                          {
+                            backgroundColor:
+                              paymentMode === 'crypto' ? '#10B981' : colors.border,
+                          },
+                        ]}
+                      />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Compact CTA for NGN users without a dedicated account yet */}
+                  {isAccountNgn &&
+                    isUserNgn &&
+                    !loadingVba &&
+                    paymentMethods.fiat?.enabled !== false && (
+                      <TouchableOpacity
+                        onPress={handleCreateVirtualAccount}
+                        disabled={creatingVba}
+                        style={[
+                          s.vbaCtaStrip,
+                          {
+                            backgroundColor: colors.isDark
+                              ? 'rgba(37, 99, 235, 0.1)'
+                              : '#EFF6FF',
+                            borderColor: colors.isDark
+                              ? 'rgba(59, 130, 246, 0.38)'
+                              : '#BFDBFE',
+                          },
+                        ]}
+                        activeOpacity={0.85}
+                      >
+                        <View style={s.compactBtnLeft}>
+                          <Building2 size={15} color="#2563EB" />
+                          <Text
+                            style={[s.vbaCtaText, { color: colors.text }]}
+                            numberOfLines={1}
+                          >
+                            Get dedicated Naira account number
+                          </Text>
+                        </View>
+                        <View style={s.vbaCtaPill}>
+                          {creatingVba ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <>
+                              <Sparkles size={11} color="#FFFFFF" />
+                              <Text style={s.vbaCtaPillText}>Generate</Text>
+                            </>
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                    )}
+                </View>
+              )}
+
+              {/* Quick Select Presets & Deposit Form (Folded when NGN user has dedicated account unless Crypto is expanded) */}
+              {(!hasDedicatedAccount || showCryptoPanel) && (
+                <>
+                  <View style={{ gap: 8, marginTop: 4 }}>
+                    <Text style={[s.presetsLabel, { color: colors.textMuted }]}>
+                      Quick select amount ({displayCurrency}):
+                    </Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 8 }}
+                    >
+                      {quickPresets.map((preset) => {
+                        const isSelected = parseFloat(depositAmount) === preset;
+                        return (
+                          <TouchableOpacity
+                            key={preset}
+                            onPress={() => {
+                              triggerHaptic('selection');
+                              setDepositAmount(String(preset));
+                            }}
+                            style={[
+                              s.presetChip,
+                              {
+                                backgroundColor: isSelected
+                                  ? colors.primarySoft
+                                  : colors.surface,
+                                borderColor: isSelected
+                                  ? colors.primary
+                                  : colors.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                s.presetChipText,
+                                {
+                                  color: isSelected ? colors.primary : colors.text,
+                                },
+                              ]}
+                            >
+                              {userSymbol}
+                              {preset.toLocaleString()}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
 
               {/* Amount Input & Pay Button */}
               <View style={{ gap: 10 }}>
@@ -841,7 +1134,7 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                     s.paySubmitBtn,
                     {
                       backgroundColor:
-                        paymentMode === 'crypto' ? '#7C3AED' : '#2563EB',
+                        effectivePaymentMode === 'crypto' ? '#7C3AED' : '#2563EB',
                     },
                     (!depositAmount ||
                       parseFloat(depositAmount) <= 0 ||
@@ -859,7 +1152,7 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <>
-                      {paymentMode === 'crypto' ? (
+                      {effectivePaymentMode === 'crypto' ? (
                         <Coins size={16} color="#FFFFFF" />
                       ) : (
                         <Zap size={16} color="#FFFFFF" />
@@ -870,13 +1163,15 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                           ? `${userSymbol}${parseFloat(depositAmount).toLocaleString()}`
                           : ''}{' '}
                         with{' '}
-                        {paymentMode === 'crypto' ? 'Crypto' : 'Card / Bank'}
+                        {effectivePaymentMode === 'crypto' ? 'Crypto' : 'Card / Bank'}
                       </Text>
                       <ArrowUpRight size={16} color="#FFFFFF" />
                     </>
                   )}
                 </TouchableOpacity>
               </View>
+                </>
+              )}
             </View>
           )}
 
@@ -1428,5 +1723,179 @@ const s = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: '#EF4444',
+  },
+  compactModeRow: {
+    flexDirection: 'column',
+    gap: 10,
+  },
+  compactModeBtn: {
+    width: '100%',
+    minHeight: 54,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  compactTextCol: {
+    flexDirection: 'column',
+    flexShrink: 1,
+    gap: 1,
+  },
+  compactBtnSub: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  compactSingleCryptoBtn: {
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  compactBtnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  compactIconBox: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactBtnLabel: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  compactTagText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  compactDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  vbaCard: {
+    borderRadius: 16,
+    borderWidth: 1.5,
+    padding: 14,
+    gap: 12,
+  },
+  vbaTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  vbaBankLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  vbaIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vbaMiniLabel: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  vbaBankName: {
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  vbaBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  vbaBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  vbaNumberBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  vbaAcctNumber: {
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    fontVariant: ['tabular-nums'],
+  },
+  vbaAcctName: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  vbaCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.38)',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+  },
+  vbaCopyText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#10B981',
+  },
+  vbaFootnote: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  vbaCtaStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  vbaCtaText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  vbaCtaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#2563EB',
+  },
+  vbaCtaPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

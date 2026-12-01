@@ -16,6 +16,7 @@ export type SupportedSocketEvent =
   | 'deposit_failed'
   | 'deposit_completed'
   | 'transaction_updated'
+  | 'virtual_account_created'
   | 'telegram_linked'
   | 'telegram_unlinked';
 
@@ -102,6 +103,7 @@ class RealtimeSocketService {
       'deposit_failed',
       'deposit_completed',
       'transaction_updated',
+      'virtual_account_created',
       'telegram_linked',
       'telegram_unlinked',
     ];
