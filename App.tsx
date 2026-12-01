@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as Linking from 'expo-linking';
 import {
   parseDeepLink,
@@ -82,6 +82,31 @@ function MainNavigator() {
   const [activeAppScreen, setActiveAppScreen] = useState<AuthenticatedScreen>('dashboard');
   const [otpParams, setOtpParams] = useState<OtpState>({ email: '', type: 'register' });
   const [resetEmail, setResetEmail] = useState('');
+  const [mountedCoreTabs, setMountedCoreTabs] = useState<AuthenticatedScreen[]>(['dashboard']);
+
+  // Keep visited core tabs mounted in memory for instant 0ms Android tab switching
+  useEffect(() => {
+    const coreTabs: AuthenticatedScreen[] = ['dashboard', 'buy-number', 'numbers', 'rentals', 'wallet'];
+    if (coreTabs.includes(activeAppScreen)) {
+      setMountedCoreTabs((prev) => (prev.includes(activeAppScreen) ? prev : [...prev, activeAppScreen]));
+    }
+  }, [activeAppScreen]);
+
+  // Clear kept-alive tabs cleanly on logout
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setMountedCoreTabs(['dashboard']);
+      setActiveAppScreen('dashboard');
+    }
+  }, [isAuthenticated]);
+
+  const goDashboard = useCallback(() => setActiveAppScreen('dashboard'), []);
+  const goBuy = useCallback(() => setActiveAppScreen('buy-number'), []);
+  const goNumbers = useCallback(() => setActiveAppScreen('numbers'), []);
+  const goRentals = useCallback(() => setActiveAppScreen('rentals'), []);
+  const goWallet = useCallback(() => setActiveAppScreen('wallet'), []);
+  const goMore = useCallback(() => setActiveAppScreen('more'), []);
+  const goCustomization = useCallback(() => setActiveAppScreen('customization'), []);
 
   // ── In-App Update State ────────────────────────────────────────────────────
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
@@ -188,141 +213,179 @@ function MainNavigator() {
 
   let content: React.ReactNode = null;
 
-  // If already authenticated, show the rich app screens wrapped with global AppSettings navigation
+  // If already authenticated, keep visited core tabs mounted for instant 0ms Android switching
   if (isAuthenticated && user) {
-    let screenContent: React.ReactNode = null;
+    const isCoreTab =
+      activeAppScreen === 'dashboard' ||
+      activeAppScreen === 'buy-number' ||
+      activeAppScreen === 'numbers' ||
+      activeAppScreen === 'rentals' ||
+      activeAppScreen === 'wallet';
 
-    if (activeAppScreen === 'buy-number') {
-      screenContent = (
-        <BuyNumberScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else if (activeAppScreen === 'numbers') {
-      screenContent = (
-        <MyNumbersScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else if (activeAppScreen === 'rentals') {
-      screenContent = (
-        <RentalsScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else if (activeAppScreen === 'wallet') {
-      screenContent = (
-        <WalletScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToMore={() => setActiveAppScreen('more')}
-        />
-      );
-    } else if (activeAppScreen === 'more') {
-      screenContent = (
-        <MoreScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-          onNavigateToCustomization={() => setActiveAppScreen('customization')}
-        />
-      );
-    } else if (activeAppScreen === 'customization') {
-      screenContent = (
-        <CustomizationScreen
-          onBack={() => setActiveAppScreen('more')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-          onNavigateToSettings={() => setActiveAppScreen('more')}
-        />
-      );
-    } else if (activeAppScreen === 'affiliate') {
-      screenContent = (
-        <AffiliateScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else if (activeAppScreen === 'developer') {
-      screenContent = (
-        <DeveloperScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else if (activeAppScreen === 'support') {
-      screenContent = (
-        <SupportScreen
-          onBack={() => setActiveAppScreen('dashboard')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else if (
-      activeAppScreen === 'legal' ||
-      activeAppScreen === 'terms' ||
-      activeAppScreen === 'privacy'
-    ) {
-      screenContent = (
-        <LegalScreen
-          initialTab={activeAppScreen === 'privacy' ? 'privacy' : 'terms'}
-          onBack={() => setActiveAppScreen('more')}
-          onNavigateToHome={() => setActiveAppScreen('dashboard')}
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-        />
-      );
-    } else {
-      screenContent = (
-        <DashboardScreen
-          onNavigateToBuy={() => setActiveAppScreen('buy-number')}
-          onNavigateToNumbers={() => setActiveAppScreen('numbers')}
-          onNavigateToWallet={() => setActiveAppScreen('wallet')}
-          onNavigateToRentals={() => setActiveAppScreen('rentals')}
-          onNavigateToMore={() => setActiveAppScreen('more')}
-        />
-      );
+    let subScreenContent: React.ReactNode = null;
+    if (!isCoreTab) {
+      if (activeAppScreen === 'more') {
+        subScreenContent = (
+          <MoreScreen
+            onBack={goDashboard}
+            onNavigateToHome={goDashboard}
+            onNavigateToBuy={goBuy}
+            onNavigateToNumbers={goNumbers}
+            onNavigateToRentals={goRentals}
+            onNavigateToWallet={goWallet}
+            onNavigateToCustomization={goCustomization}
+          />
+        );
+      } else if (activeAppScreen === 'customization') {
+        subScreenContent = (
+          <CustomizationScreen
+            onBack={goMore}
+            onNavigateToHome={goDashboard}
+            onNavigateToBuy={goBuy}
+            onNavigateToNumbers={goNumbers}
+            onNavigateToRentals={goRentals}
+            onNavigateToWallet={goWallet}
+            onNavigateToSettings={goMore}
+          />
+        );
+      } else if (activeAppScreen === 'affiliate') {
+        subScreenContent = (
+          <AffiliateScreen
+            onBack={goDashboard}
+            onNavigateToHome={goDashboard}
+            onNavigateToBuy={goBuy}
+            onNavigateToNumbers={goNumbers}
+            onNavigateToRentals={goRentals}
+            onNavigateToWallet={goWallet}
+          />
+        );
+      } else if (activeAppScreen === 'developer') {
+        subScreenContent = (
+          <DeveloperScreen
+            onBack={goDashboard}
+            onNavigateToHome={goDashboard}
+            onNavigateToBuy={goBuy}
+            onNavigateToNumbers={goNumbers}
+            onNavigateToRentals={goRentals}
+            onNavigateToWallet={goWallet}
+          />
+        );
+      } else if (activeAppScreen === 'support') {
+        subScreenContent = (
+          <SupportScreen
+            onBack={goDashboard}
+            onNavigateToHome={goDashboard}
+            onNavigateToBuy={goBuy}
+            onNavigateToNumbers={goNumbers}
+            onNavigateToRentals={goRentals}
+            onNavigateToWallet={goWallet}
+          />
+        );
+      } else if (
+        activeAppScreen === 'legal' ||
+        activeAppScreen === 'terms' ||
+        activeAppScreen === 'privacy'
+      ) {
+        subScreenContent = (
+          <LegalScreen
+            initialTab={activeAppScreen === 'privacy' ? 'privacy' : 'terms'}
+            onBack={goMore}
+            onNavigateToHome={goDashboard}
+            onNavigateToBuy={goBuy}
+            onNavigateToNumbers={goNumbers}
+            onNavigateToRentals={goRentals}
+            onNavigateToWallet={goWallet}
+          />
+        );
+      }
     }
 
     content = (
-      <>
-        {screenContent}
+      <View style={styles.screenStack}>
+        {mountedCoreTabs.includes('dashboard') && (
+          <View
+            style={[styles.tabLayer, activeAppScreen !== 'dashboard' && styles.tabHidden]}
+            pointerEvents={activeAppScreen === 'dashboard' ? 'auto' : 'none'}
+          >
+            <DashboardScreen
+              onNavigateToBuy={goBuy}
+              onNavigateToNumbers={goNumbers}
+              onNavigateToWallet={goWallet}
+              onNavigateToRentals={goRentals}
+              onNavigateToMore={goMore}
+            />
+          </View>
+        )}
+
+        {mountedCoreTabs.includes('buy-number') && (
+          <View
+            style={[styles.tabLayer, activeAppScreen !== 'buy-number' && styles.tabHidden]}
+            pointerEvents={activeAppScreen === 'buy-number' ? 'auto' : 'none'}
+          >
+            <BuyNumberScreen
+              onBack={goDashboard}
+              onNavigateToHome={goDashboard}
+              onNavigateToNumbers={goNumbers}
+              onNavigateToRentals={goRentals}
+              onNavigateToWallet={goWallet}
+            />
+          </View>
+        )}
+
+        {mountedCoreTabs.includes('numbers') && (
+          <View
+            style={[styles.tabLayer, activeAppScreen !== 'numbers' && styles.tabHidden]}
+            pointerEvents={activeAppScreen === 'numbers' ? 'auto' : 'none'}
+          >
+            <MyNumbersScreen
+              onBack={goDashboard}
+              onNavigateToHome={goDashboard}
+              onNavigateToBuy={goBuy}
+              onNavigateToRentals={goRentals}
+              onNavigateToWallet={goWallet}
+            />
+          </View>
+        )}
+
+        {mountedCoreTabs.includes('rentals') && (
+          <View
+            style={[styles.tabLayer, activeAppScreen !== 'rentals' && styles.tabHidden]}
+            pointerEvents={activeAppScreen === 'rentals' ? 'auto' : 'none'}
+          >
+            <RentalsScreen
+              onBack={goDashboard}
+              onNavigateToHome={goDashboard}
+              onNavigateToBuy={goBuy}
+              onNavigateToNumbers={goNumbers}
+              onNavigateToWallet={goWallet}
+            />
+          </View>
+        )}
+
+        {mountedCoreTabs.includes('wallet') && (
+          <View
+            style={[styles.tabLayer, activeAppScreen !== 'wallet' && styles.tabHidden]}
+            pointerEvents={activeAppScreen === 'wallet' ? 'auto' : 'none'}
+          >
+            <WalletScreen
+              onBack={goDashboard}
+              onNavigateToHome={goDashboard}
+              onNavigateToBuy={goBuy}
+              onNavigateToNumbers={goNumbers}
+              onNavigateToRentals={goRentals}
+              onNavigateToMore={goMore}
+            />
+          </View>
+        )}
+
+        {subScreenContent && (
+          <View style={styles.tabLayer}>
+            {subScreenContent}
+          </View>
+        )}
+
         <VeraSupportChat />
-      </>
+      </View>
     );
   } else {
     // Auth routing
@@ -453,6 +516,19 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  screenStack: {
+    flex: 1,
+  },
+  tabLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  tabHidden: {
+    display: 'none',
+  },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',

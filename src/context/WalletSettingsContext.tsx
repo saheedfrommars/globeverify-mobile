@@ -255,9 +255,11 @@ export const WalletSettingsProvider: React.FC<{
   const [isLoaded, setIsLoaded] = useState(false);
   const [internalScreen, setInternalScreen] = useState<AppScreenId>(activeScreen);
 
-  const [dialogState, setDialogState] = useState<DialogConfig | null>(null);
-  const [toastState, setToastState] = useState<ToastConfig | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Isolated imperative handle so showToast/showDialog NEVER re-render the app tree
+  const overlayRef = useRef<{
+    showDialog: (options: Omit<DialogConfig, 'visible'>) => void;
+    showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+  } | null>(null);
 
   useEffect(() => {
     setInternalScreen(activeScreen);
@@ -371,25 +373,12 @@ export const WalletSettingsProvider: React.FC<{
   );
 
   const showDialog = useCallback((options: Omit<DialogConfig, 'visible'>) => {
-    setDialogState({
-      ...options,
-      visible: true,
-    });
-  }, []);
-
-  const closeDialog = useCallback(() => {
-    setDialogState(null);
+    overlayRef.current?.showDialog(options);
   }, []);
 
   const showToast = useCallback(
     (message: string, type: 'success' | 'info' | 'error' = 'success') => {
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-      }
-      setToastState({ visible: true, message, type });
-      toastTimerRef.current = setTimeout(() => {
-        setToastState((prev) => (prev ? { ...prev, visible: false } : null));
-      }, 2400);
+      overlayRef.current?.showToast(message, type);
     },
     []
   );
@@ -424,35 +413,95 @@ export const WalletSettingsProvider: React.FC<{
     [effectiveTheme]
   );
 
+  const contextValue = useMemo<AppSettingsContextType>(
+    () => ({
+      settings,
+      colors,
+      isLoaded,
+      activeScreen: internalScreen,
+      setActiveScreen: handleSetActiveScreen,
+      toggleTheme,
+      updateSetting,
+      toggleVisibleTab,
+      resetToDefaults,
+      triggerHaptic,
+      showDialog,
+      showToast,
+    }),
+    [
+      settings,
+      colors,
+      isLoaded,
+      internalScreen,
+      handleSetActiveScreen,
+      toggleTheme,
+      updateSetting,
+      toggleVisibleTab,
+      resetToDefaults,
+      triggerHaptic,
+      showDialog,
+      showToast,
+    ]
+  );
+
   return (
-    <AppSettingsContext.Provider
-      value={{
-        settings,
-        colors,
-        isLoaded,
-        activeScreen: internalScreen,
-        setActiveScreen: handleSetActiveScreen,
-        toggleTheme,
-        updateSetting,
-        toggleVisibleTab,
-        resetToDefaults,
-        triggerHaptic,
-        showDialog,
-        showToast,
-      }}
-    >
+    <AppSettingsContext.Provider value={contextValue}>
       {children}
-      <CustomDialogModal
-        dialog={dialogState}
-        toast={toastState}
+      <DialogToastHost
+        hostRef={overlayRef}
         dialogStyle={settings.dialogStyle}
         colors={colors}
-        onCloseDialog={closeDialog}
         onTriggerHaptic={triggerHaptic}
       />
     </AppSettingsContext.Provider>
   );
 };
+
+// Isolated overlay host: toast/dialog state updates re-render ONLY this modal, never any screen!
+const DialogToastHost: React.FC<{
+  hostRef: React.MutableRefObject<{
+    showDialog: (options: Omit<DialogConfig, 'visible'>) => void;
+    showToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+  } | null>;
+  dialogStyle: DialogStyle;
+  colors: ThemeColors;
+  onTriggerHaptic: (style?: 'light' | 'medium' | 'selection' | 'success' | 'warning') => void;
+}> = React.memo(({ hostRef, dialogStyle, colors, onTriggerHaptic }) => {
+  const [dialogState, setDialogState] = useState<DialogConfig | null>(null);
+  const [toastState, setToastState] = useState<ToastConfig | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const closeDialog = useCallback(() => {
+    setDialogState(null);
+  }, []);
+
+  useEffect(() => {
+    hostRef.current = {
+      showDialog: (options) => setDialogState({ ...options, visible: true }),
+      showToast: (message, type = 'success') => {
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        setToastState({ visible: true, message, type });
+        toastTimerRef.current = setTimeout(() => {
+          setToastState((prev) => (prev ? { ...prev, visible: false } : null));
+        }, 2400);
+      },
+    };
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, [hostRef]);
+
+  return (
+    <CustomDialogModal
+      dialog={dialogState}
+      toast={toastState}
+      dialogStyle={dialogStyle}
+      colors={colors}
+      onCloseDialog={closeDialog}
+      onTriggerHaptic={onTriggerHaptic}
+    />
+  );
+});
 
 const DEFAULT_FALLBACK_CONTEXT: AppSettingsContextType = {
   settings: DEFAULT_APP_SETTINGS,

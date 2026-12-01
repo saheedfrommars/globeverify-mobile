@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useContext } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import apiClient, {
@@ -112,7 +112,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
   }, []);
 
-  const login = async (newToken: string, userData: User) => {
+  const login = useCallback(async (newToken: string, userData: User) => {
     if (!newToken || typeof newToken !== 'string') {
       console.warn('[AuthContext] Cannot save token to SecureStore: invalid or empty token value:', newToken);
       return;
@@ -132,9 +132,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (err) {
       console.warn('[AuthContext] Error saving token to SecureStore:', err);
     }
-  };
+  }, []);
 
-  const loginWithToken = async (newToken: string): Promise<User | null> => {
+  const loginWithToken = useCallback(async (newToken: string): Promise<User | null> => {
     if (!newToken || typeof newToken !== 'string') return null;
     setCachedAuthToken(newToken);
     setToken(newToken);
@@ -153,9 +153,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       console.warn('[AuthContext] loginWithToken failed to fetch profile:', err);
     }
     return null;
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     socketService.disconnect();
     unregisterPushNotificationsAsync().catch(() => {});
     setCachedAuthToken(null);
@@ -167,7 +167,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (err) {
       console.warn('[AuthContext] Error removing token from SecureStore:', err);
     }
-  };
+  }, []);
 
   // Connect real-time Socket.IO and register push token whenever authenticated user is present
   useEffect(() => {
@@ -180,7 +180,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [token, user?._id, user?.id]);
 
-  const refreshUser = async () => {
+  const refreshUser = useCallback(async () => {
     try {
       const res = await apiClient.get('/auth/profile');
       const profileUser = res.data?.user || (res.data?._id ? res.data : null);
@@ -191,31 +191,34 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (err) {
       console.warn('[AuthContext] Failed to refresh profile:', err);
     }
-  };
+  }, []);
 
-  const updateUser = async (updated: Partial<User>) => {
+  const updateUser = useCallback(async (updated: Partial<User>) => {
     setUser((prev) => {
       if (!prev) return prev;
       const merged = { ...prev, ...updated };
       SecureStore.setItemAsync('gv_user_data', JSON.stringify(merged)).catch(() => {});
       return merged;
     });
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      user,
+      token,
+      isAuthenticated: !!token && !!user,
+      loading,
+      login,
+      loginWithToken,
+      logout,
+      refreshUser,
+      updateUser,
+    }),
+    [user, token, loading, login, loginWithToken, logout, refreshUser, updateUser]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        isAuthenticated: !!token && !!user,
-        loading,
-        login,
-        loginWithToken,
-        logout,
-        refreshUser,
-        updateUser,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

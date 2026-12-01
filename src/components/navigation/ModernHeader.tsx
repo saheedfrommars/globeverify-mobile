@@ -42,32 +42,17 @@ import { useAuth } from '../../context/AuthContext';
 import { useAppSettings, AppScreenId } from '../../context/WalletSettingsContext';
 import { formatCurrency } from '../../utils/currency';
 import { ALL_NAV_TABS } from './ModernBottomNav';
-import apiClient, {
+import {
   subscribeNetworkStatus,
   getIsOffline,
-  getCachedData,
-  setCachedData,
 } from '../../api/client';
-import { socketService } from '../../services/socketService';
+import { notificationStore, useNotifications } from '../../store/notificationStore';
 import {
   registerForPushNotificationsAsync,
   unregisterPushNotificationsAsync,
 } from '../../services/pushNotificationService';
 
-// Module-level cache so switching screens never lags or resets the header badge!
-let cachedNotifications: NotificationItem[] = [];
-let cachedUnreadCount = 0;
-let lastNotifFetchTimestamp = 0;
 
-interface NotificationItem {
-  _id?: string;
-  id?: string;
-  title: string;
-  message: string;
-  type: string;
-  read: boolean;
-  createdAt: string;
-}
 
 interface ModernHeaderProps {
   title?: string;
@@ -167,10 +152,12 @@ const ModernHeaderComponent: React.FC<ModernHeaderProps> = ({
 
   const [drawerVisible, setDrawerVisible] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(cachedNotifications);
-  const [unreadCount, setUnreadCount] = useState<number>(cachedUnreadCount);
-  const [loadingNotifs, setLoadingNotifs] = useState(false);
-  const [markingAll, setMarkingAll] = useState(false);
+  const {
+    notifications,
+    unreadCount,
+    loading: loadingNotifs,
+    markingAll,
+  } = useNotifications();
   const [isOffline, setIsOffline] = useState<boolean>(getIsOffline());
   const [retryingNet, setRetryingNet] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -188,93 +175,17 @@ const ModernHeaderComponent: React.FC<ModernHeaderProps> = ({
     return unsubscribe;
   }, []);
 
-  const fetchNotifications = async (force = false) => {
-    if (!user) return;
-    const now = Date.now();
-    // Avoid re-fetching on every screen transition if fetched within last 25s
-    if (!force && lastNotifFetchTimestamp > 0 && now - lastNotifFetchTimestamp < 25000) {
-      return;
-    }
-
-    if (force && notifications.length === 0) {
-      setLoadingNotifs(true);
-    }
-
-    try {
-      const res = await apiClient.get('/notifications?limit=20', { timeout: 6000 });
-      if (res.data?.success) {
-        const list = Array.isArray(res.data.data) ? res.data.data : [];
-        const count = typeof res.data.unreadCount === 'number' ? res.data.unreadCount : 0;
-        cachedNotifications = list;
-        cachedUnreadCount = count;
-        lastNotifFetchTimestamp = Date.now();
-        setNotifications(list);
-        setUnreadCount(count);
-        setCachedData('header_notifs', { list, count });
-      }
-    } catch {
-      // Load from offline storage if memory cache is empty
-      if (cachedNotifications.length === 0) {
-        const stored = await getCachedData<{ list: NotificationItem[]; count: number }>(
-          'header_notifs'
-        );
-        if (stored) {
-          cachedNotifications = stored.list || [];
-          cachedUnreadCount = stored.count || 0;
-          setNotifications(cachedNotifications);
-          setUnreadCount(cachedUnreadCount);
-        }
-      }
-    } finally {
-      setLoadingNotifs(false);
-    }
-  };
+  const soundMutedRef = useRef(settings.soundMuted);
+  soundMutedRef.current = settings.soundMuted;
 
   useEffect(() => {
-    fetchNotifications(false);
-    const interval = setInterval(() => fetchNotifications(true), 45000);
-    const unsubSocket = socketService.subscribe('new_notification', (data: any) => {
-      fetchNotifications(true);
-      if (data?.title && !settings.soundMuted) {
-        showToast(`${data.title}${data.message ? ': ' + data.message : ''}`, 'info');
-      }
-    });
-    return () => {
-      clearInterval(interval);
-      unsubSocket();
-    };
-  }, [user?._id, settings.soundMuted]);
+    notificationStore.configureCallbacks(showToast, () => soundMutedRef.current);
+    notificationStore.start(user?._id || (user as any)?.id || null);
+  }, [user?._id, (user as any)?.id, showToast]);
 
-  const markAsRead = async (id: string) => {
-    try {
-      const nextList = cachedNotifications.map((n) =>
-        (n._id || n.id) === id ? { ...n, read: true } : n
-      );
-      const nextCount = Math.max(0, cachedUnreadCount - 1);
-      cachedNotifications = nextList;
-      cachedUnreadCount = nextCount;
-      setNotifications(nextList);
-      setUnreadCount(nextCount);
-      setCachedData('header_notifs', { list: nextList, count: nextCount });
-      await apiClient.patch(`/notifications/${id}/read`);
-    } catch {}
-  };
-
-  const markAllRead = async () => {
-    try {
-      setMarkingAll(true);
-      await apiClient.patch('/notifications/read-all');
-      const nextList = cachedNotifications.map((n) => ({ ...n, read: true }));
-      cachedNotifications = nextList;
-      cachedUnreadCount = 0;
-      setNotifications(nextList);
-      setUnreadCount(0);
-      setCachedData('header_notifs', { list: nextList, count: 0 });
-      showToast('All notifications marked as read', 'success');
-    } catch {} finally {
-      setMarkingAll(false);
-    }
-  };
+  const fetchNotifications = (force = false) => notificationStore.fetch(force);
+  const markAsRead = (id: string) => notificationStore.markAsRead(id);
+  const markAllRead = () => notificationStore.markAllRead();
 
   const handleRetryConnection = async () => {
     triggerHaptic('light');
@@ -308,21 +219,23 @@ const ModernHeaderComponent: React.FC<ModernHeaderProps> = ({
   const openDrawer = () => {
     triggerHaptic('light');
     setDrawerVisible(true);
-    Animated.parallel([
-      Animated.spring(slideAnim, {
-        toValue: 0,
-        damping: 24,
-        stiffness: 220,
-        mass: 0.85,
-        useNativeDriver: true,
-      }),
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 220,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }),
-    ]).start();
+    requestAnimationFrame(() => {
+      Animated.parallel([
+        Animated.spring(slideAnim, {
+          toValue: 0,
+          damping: 26,
+          stiffness: 260,
+          mass: 0.8,
+          useNativeDriver: true,
+        }),
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    });
   };
 
   const closeDrawer = (cb?: () => void) => {
