@@ -93,6 +93,14 @@ interface WalletScreenProps {
 const PRESETS_NGN = [2000, 5000, 10000, 25000, 50000];
 const PRESETS_USD = [5, 10, 25, 50, 100];
 
+const formatAccountNumber = (raw?: string): string => {
+  const digits = String(raw || '').replace(/\s+/g, '');
+  if (digits.length === 10) {
+    return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+  }
+  return digits.replace(/(.{4})/g, '$1 ').trim();
+};
+
 const formatDateShort = (dateStr?: string): string => {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
@@ -722,105 +730,66 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                 Choose your preferred payment method below to fund your account
               </Text>
 
-              {/* CASE 1: NGN user HAS a dedicated bank account -> Fold Fiat & display account number */}
+              {/* CASE 1: NGN user HAS a dedicated bank account -> Fold Fiat & display clean minimal account card */}
               {hasDedicatedAccount && virtualAccount ? (
                 <View style={{ gap: 10 }}>
                   <View
                     style={[
                       s.vbaCard,
                       {
-                        backgroundColor: colors.isDark
-                          ? 'rgba(16, 185, 129, 0.09)'
-                          : '#ECFDF5',
-                        borderColor: colors.isDark
-                          ? 'rgba(16, 185, 129, 0.35)'
-                          : '#A7F3D0',
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
                       },
                     ]}
                   >
                     <View style={s.vbaTopRow}>
-                      <View style={s.vbaBankLeft}>
-                        <View style={s.vbaIconBox}>
-                          <Building2 size={16} color="#10B981" strokeWidth={2.2} />
+                      <Text style={[s.vbaBankName, { color: colors.textMuted }]}>
+                        {String(virtualAccount.bankName || 'BANK ACCOUNT').toUpperCase()}
+                      </Text>
+                      {paymentMethods.fiat?.enabled === false && (
+                        <View style={s.vbaMaintPill}>
+                          <Text style={s.vbaMaintText}>Maintenance</Text>
                         </View>
-                        <View>
-                          <Text style={[s.vbaMiniLabel, { color: colors.textMuted }]}>
-                            DEDICATED BANK ACCOUNT
-                          </Text>
-                          <Text style={[s.vbaBankName, { color: colors.text }]}>
-                            {virtualAccount.bankName}
-                          </Text>
-                        </View>
-                      </View>
-                      <View
-                        style={[
-                          s.vbaBadge,
-                          {
-                            backgroundColor:
-                              paymentMethods.fiat?.enabled === false
-                                ? 'rgba(245, 158, 11, 0.16)'
-                                : 'rgba(16, 185, 129, 0.16)',
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            s.vbaBadgeText,
-                            {
-                              color:
-                                paymentMethods.fiat?.enabled === false
-                                  ? '#D97706'
-                                  : '#059669',
-                            },
-                          ]}
-                        >
-                          {paymentMethods.fiat?.enabled === false
-                            ? 'Maintenance'
-                            : 'Auto-Credit'}
-                        </Text>
-                      </View>
+                      )}
                     </View>
 
-                    <View
-                      style={[
-                        s.vbaNumberBox,
-                        {
-                          backgroundColor: colors.surface,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={[s.vbaAcctNumber, { color: colors.text }]}
-                          selectable
-                        >
-                          {virtualAccount.accountNumber}
-                        </Text>
-                        <Text
-                          style={[s.vbaAcctName, { color: colors.textMuted }]}
-                          numberOfLines={1}
-                        >
-                          {virtualAccount.accountName}
-                        </Text>
-                      </View>
+                    <View style={s.vbaNumberRow}>
+                      <Text
+                        style={[s.vbaAcctNumber, { color: colors.text }]}
+                        selectable
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {formatAccountNumber(virtualAccount.accountNumber)}
+                      </Text>
                       <TouchableOpacity
                         onPress={handleCopyAccountNumber}
                         style={[
                           s.vbaCopyBtn,
-                          copiedAcct && { backgroundColor: '#10B981', borderColor: '#10B981' },
+                          {
+                            backgroundColor: copiedAcct
+                              ? '#2563EB'
+                              : colors.isDark
+                              ? 'rgba(37, 99, 235, 0.14)'
+                              : '#EFF6FF',
+                            borderColor: copiedAcct
+                              ? '#2563EB'
+                              : colors.isDark
+                              ? 'rgba(59, 130, 246, 0.35)'
+                              : '#BFDBFE',
+                          },
                         ]}
                         activeOpacity={0.8}
                       >
                         {copiedAcct ? (
                           <Check size={13} color="#FFFFFF" />
                         ) : (
-                          <Copy size={13} color="#10B981" />
+                          <Copy size={13} color="#2563EB" />
                         )}
                         <Text
                           style={[
                             s.vbaCopyText,
-                            copiedAcct && { color: '#FFFFFF' },
+                            { color: copiedAcct ? '#FFFFFF' : '#2563EB' },
                           ]}
                         >
                           {copiedAcct ? 'Copied' : 'Copy'}
@@ -828,12 +797,24 @@ export const WalletScreen: React.FC<WalletScreenProps> = ({
                       </TouchableOpacity>
                     </View>
 
-                    <Text style={[s.vbaFootnote, { color: colors.textMuted }]}>
-                      {paymentMethods.fiat?.enabled === false
-                        ? paymentMethods.fiat?.reason ||
-                          'Deposits are under maintenance. Transfers will be reviewed and credited shortly.'
-                        : 'Transfer any amount from any Nigerian bank app — your NGN wallet credits automatically.'}
-                    </Text>
+                    <View
+                      style={[
+                        s.vbaBottomRow,
+                        { borderTopColor: colors.border },
+                      ]}
+                    >
+                      <Text
+                        style={[s.vbaAcctName, { color: colors.text }]}
+                        numberOfLines={1}
+                      >
+                        {virtualAccount.accountName}
+                      </Text>
+                      <Text style={[s.vbaHintText, { color: colors.textMuted }]}>
+                        {paymentMethods.fiat?.enabled === false
+                          ? 'Under review'
+                          : 'Auto-credits wallet'}
+                      </Text>
+                    </View>
                   </View>
 
                   {/* Compact Crypto Toggle (Fiat button hidden / folded) */}
@@ -1784,10 +1765,11 @@ const s = StyleSheet.create({
     borderRadius: 4,
   },
   vbaCard: {
-    borderRadius: 16,
-    borderWidth: 1.5,
-    padding: 14,
-    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    gap: 10,
   },
   vbaTopRow: {
     flexDirection: 'row',
@@ -1795,58 +1777,34 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  vbaBankLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  vbaIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: 'rgba(16, 185, 129, 0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  vbaMiniLabel: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
   vbaBankName: {
-    fontSize: 14.5,
+    fontSize: 11.5,
     fontWeight: '700',
+    letterSpacing: 0.7,
   },
-  vbaBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+  vbaMaintPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
     borderRadius: 999,
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
   },
-  vbaBadgeText: {
-    fontSize: 10.5,
+  vbaMaintText: {
+    fontSize: 10,
     fontWeight: '700',
+    color: '#D97706',
   },
-  vbaNumberBox: {
+  vbaNumberRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
   },
   vbaAcctNumber: {
-    fontSize: 19,
+    flex: 1,
+    fontSize: 22,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 1.4,
     fontVariant: ['tabular-nums'],
-  },
-  vbaAcctName: {
-    fontSize: 12,
-    fontWeight: '500',
-    marginTop: 2,
   },
   vbaCopyBtn: {
     flexDirection: 'row',
@@ -1856,17 +1814,27 @@ const s = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.38)',
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
   },
   vbaCopyText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#10B981',
   },
-  vbaFootnote: {
-    fontSize: 11.5,
-    lineHeight: 16,
+  vbaBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 9,
+    borderTopWidth: 1,
+  },
+  vbaAcctName: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  vbaHintText: {
+    fontSize: 11,
+    fontWeight: '500',
   },
   vbaCtaStrip: {
     flexDirection: 'row',
